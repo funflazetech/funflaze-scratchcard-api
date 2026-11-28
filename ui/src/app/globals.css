@@ -1,0 +1,82 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-jakarta), system-ui, sans-serif;
+
+  --color-brand: #1f2551;
+  --color-brand-soft: #eef0fa;
+  --color-accent: #ec6a1b;
+  --color-accent-soft: #fdf0e7;
+  --color-sun: #f9b031;
+  --color-page: #f6f7f9;
+
+  --color-portal: #4b2a8a;
+  --color-portal-deep: #3d1f7a;
+  --color-portal-soft: #ede8f8;
+  --color-portal-cream: #fff3b0;
+  --color-portal-yellow: #f9c32a;
+  --color-portal-ink: #2a1a55;
+}
+
+body {
+  @apply bg-page text-slate-800 antialiased;
+}
+
+.portal {
+  --color-brand: #4b2a8a;
+  --color-brand-soft: #ede8f8;
+  --color-accent: #f9c32a;
+  --color-accent-soft: #fff3b0;
+  --color-sun: #f9c32a;
+  color: #2a1a55;
+}
+
+@keyframes portal-confetti-loop {
+  0% {
+    top: -12%;
+    transform: rotate(0deg);
+    opacity: 1;
+  }
+  90% {
+    opacity: 1;
+  }
+  100% {
+    top: 108%;
+    transform: rotate(540deg);
+    opacity: 0;
+  }
+}
+
+@keyframes portal-yes-pop {
+  0% {
+    transform: scale(0.55) translateY(24px);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1) translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes portal-emoji-bounce {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-8px) scale(1.08);
+  }
+}
+
+.portal-confetti-loop {
+  animation: portal-confetti-loop 2.1s linear infinite;
+}
+
+.portal-yes-pop {
+  animation: portal-yes-pop 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.portal-emoji-bounce {
+  animation: portal-emoji-bounce 0.9s ease-in-out infinite;
+}
+
