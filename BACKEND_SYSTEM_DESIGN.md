@@ -12,8 +12,9 @@ schema migration, products seed — see `api/README.md`). Next: 1B admin APIs + 
 
 | Topic | Rule |
 |---|---|
-| Draw | Server draws on "Get reward"; card **held 10 min** (`DRAW_HOLD_MINUTES`) for that scan session, released if no OTP |
-| Re-scan | Allowed — new session, new draw. Limit only enforced at OTP verify |
+| Order (2026-12-14) | **OTP first, for everyone**: scan QR → phone + OTP → draw/scratch → (if won) box code + address. `scan_sessions.customer_id` / `verified_at` record the verified number |
+| Draw | Needs a verified session (409 "Verify your mobile number first"). A win is allotted (claim created, REWARD_ALLOTTED) in the same transaction as the draw; drawing again returns the same card + voucher |
+| Re-scan | Allowed — new session, new OTP, new draw. The claim rule (1 reward per phone per shop per day/week/campaign) is checked at OTP verify (`ALREADY_CLAIMED`, no card used) and again at draw |
 | Pools | One **mixed weighted draw** over eligible dedicated + general batches |
 | Better Luck | Only when no eligible batch has stock; no OTP/claim |
 | Per-retailer stock | Strict — a shop never borrows another shop's allocation |
@@ -21,15 +22,21 @@ schema migration, products seed — see `api/README.md`). Next: 1B admin APIs + 
 | Claim limit | 1 claim per **phone per shop per day (IST)**, checked at OTP verify → "already rewarded today" (DB unique index `claims_one_per_day`) |
 | Stock | Available = qty − active holds − unexpired claims − redeemed. Only redeem consumes; expired claims return to stock |
 | Campaigns | Exactly one ACTIVE (DB unique index `campaigns_one_active`) |
-| Redemption | Retailer scans customer's voucher QR in portal + picks item from admin **items master** (`products`); reporting only, incentives offline |
+| Redemption | Superseded 2026-12-14 — see Claiming / Box codes below |
 | Voucher validity | `validity_hours` per batch |
 | Retailers | Admin-registered only. One QR per retailer. QRs pre-generated, then assigned by typing the token or camera-scanning the sticker |
-| Auth | Admin JWT + OTP, retailer phone + OTP — later phase. SMS provider TBD (`OTP_MODE=dev` for now) |
+| Auth | **Admin: built** — email + password, JWT (HS256) in an httpOnly cookie or Bearer header, roles with permissions (see §5). Retailer phone + OTP. SMS provider TBD (`OTP_MODE=dev` for now) |
 | Files | Vercel Blob (retailer documents, later) |
 | Videos | How-to-play from FunFlaze YouTube playlist; ad from Bunny (unskippable). How-to-play opened from a retailer's QR session = +1 view for that retailer |
 | Customer data | Phone (E.164 `+91…`) + city (taken from retailer) |
 | Scale | ~100 shops, ~50k scans, Indore / Bhopal / Jabalpur |
 | URLs | Local `APP_URL=http://localhost:3000`, shop QR = `{APP_URL}/q/{public_token}`; voucher QR = `{APP_URL}/redeem/{redeem_token}` |
+| Card types (2026-12-14) | `PRIZE` (physical, admin `prizes` master), `E_VOUCHER` (Amazon/Flipkart, emailed manually — no code upload, nothing shown on screen), `FREE_GAME` (winner picks one game from the batch's list; shipped), `BETTER_LUCK`. `PERCENT_OFF` / `AMOUNT_OFF` are **retired**: can't be created or activated; old batches were paused by migration `box-codes`, old claims stay readable |
+| Box codes (2026-12-14) | Every product box has a unique printed code = product `code_prefix` (2–4 letters, set on Items) + `-` + 6 chars from `ABCDEFGHJKMNPQRSTUVWXYZ23456789`, e.g. `FS-7K2Q9M`. Admin generates per item in `box_code_batches` (≤ 20,000 per run, numbered Batch 1, 2… per item). Each batch is split into **print sets** (`box_code_sets`, 500/1,000/2,000 labels; codes numbered `seq` 1…N). Each set is printed (A4 QR labels with optional cover sheet; label shows item · B{batch} · S{set} · #seq) or exported as CSV, and marked printed → sent to packing on its own; batch status = Not printed / Partly printed / Printed / Sent to packing. Prefix is locked once codes exist. Codes can be voided (damaged label) |
+| Claiming (2026-12-14) | Nothing is redeemed at the shop. After OTP + win, the customer submits the claim form: box code (typed or scanned) + full name, alternate phone (≠ verified phone), Gmail, address, city, state, pincode (all required) + game for FREE_GAME, within `validity_hours`. In one transaction the code is locked and marked `USED` with the claim and the **shop of the scanned QR** (any code works at any shop); fulfilment → `REQUESTED`. Input is case-insensitive, dash optional. Wrong code → `claims.code_attempts`++, blocked after 10. Details editable until shipped; box code can't change |
+| Fulfilment | Admin → Winners: prizes/free games "Mark shipped" (`ARRANGED`) → "Mark delivered" (`HANDED_OVER`); e-vouchers "Mark voucher sent" (`HANDED_OVER`) |
+| Sales tracking | Used box codes = boxes sold, reported by item / shop / city / date (`GET /admin/box-codes/sales`), on the dashboard and in the retailer portal |
+| Retailer portal | Read-only: QR, scans, winners, boxes sold by item, recent winners (masked phone). Redeem / lookup endpoints removed |
 
 ---
 
@@ -108,7 +115,9 @@ Key DB-enforced rules: one ACTIVE campaign; one active assignment per QR and per
 `PER_RETAILER` allocation only on DEDICATED pool; 1 claim per customer/retailer/campaign/day;
 REDEEMED claims must carry `redeemed_at` + `redeemed_product_id`; enums as CHECK constraints.
 Funnel = distinct sessions per `scan_events.type`
-(QR_SCANNED → GET_REWARD → CARD_SCRATCHED → OTP_VERIFIED → REWARD_ALLOTTED → REDEEMED).
+(QR_SCANNED → OTP_SENT → OTP_VERIFIED → GET_REWARD → REWARD_ALLOTTED → BOX_CODE, where BOX_CODE = claims with a used box code).
+CARD_SCRATCHED is still recorded (client event) but not on the funnel, since the win is allotted before scratching.
+Dashboard `boxSales`: today / last7 / last30 / total, plus `byProduct` and `byShop` (top 10) with the same windows.
 Later tables: `admin_users`, `retailer_users`, `how_to_play_videos`, `ad_videos`, `audit_log`.
 
 The original sketch below is kept for reference. See also `QR_ARCHITECTURE_NOTES.md` for QR rules.
@@ -167,10 +176,11 @@ Prefix: `/v1`. All mutating admin/retailer routes require auth.
 | GET | `/q/:publicToken/resolve` | Active QR → retailer + portal config (or inactive) |
 | POST | `/q/:publicToken/sessions` | Start scan session |
 | POST | `/sessions/:id/events` | Funnel events (how-to-play, scratch start, …) |
-| POST | `/sessions/:id/draw` | Server-side weighted draw |
-| POST | `/sessions/:id/otp/send` | Send OTP to phone |
-| POST | `/sessions/:id/otp/verify` | Verify + create claim |
-| GET | `/claims/:secureToken` | Redeem/display voucher (counter) |
+| POST | `/sessions/:id/otp/send` | Send OTP to phone (first step; 409 once the session is verified) |
+| POST | `/sessions/:id/otp/verify` | Verify → `{status:"VERIFIED"}` or `{status:"ALREADY_CLAIMED"}`; blocked number → 403 |
+| POST | `/sessions/:id/draw` | Weighted draw for a verified session; a win returns `voucher` (claim already created) |
+| GET | `/claims/:secureToken` | Show won reward + claim status |
+| POST | `/claims/:secureToken/details` | Claim form: box code + delivery details (10/min) |
 
 ### Retailer (auth)
 
@@ -179,7 +189,7 @@ Prefix: `/v1`. All mutating admin/retailer routes require auth.
 | POST | `/retailer/auth/login` | Session/JWT |
 | GET | `/retailer/me` | Shop + stats |
 | GET | `/retailer/qr` | Assigned QR + poster payload |
-| GET | `/retailer/claims` | Recent claims to honour |
+| GET | `/retailer/summary` | Read-only stats: scans, winners, boxes sold by item, recent winners |
 
 Hide card-pool internals from retailer responses.
 
@@ -187,24 +197,34 @@ Hide card-pool internals from retailer responses.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| POST | `/admin/auth/login` | Session/JWT + MFA later |
+| POST | `/admin/auth/bootstrap` | One-time: first Super Admin. Header `x-setup-key: $ADMIN_SETUP_KEY`; refused once an active Super Admin exists. Returns a temporary password |
+| POST | `/admin/auth/login` `/logout` | Email + password → JWT (cookie `ff_admin` + `accessToken` in the body for Swagger/API clients) |
+| GET / POST | `/admin/auth/me` `/admin/auth/change-password` | Current admin; change password (ends other sessions) |
+| GET/POST/PATCH | `/admin/users` `/admin/users/:id` `/admin/users/:id/reset-password` | Create (temporary password shown once), change role, turn on/off, reset password. Needs `users.manage` |
+| GET/POST/PATCH/DELETE | `/admin/roles` `/admin/roles/permissions` `/admin/roles/:id` | Custom roles; the built-in Super Admin role (`*`) cannot be changed |
 | CRUD | `/admin/retailers` | Onboard, approve, suspend |
 | CRUD | `/admin/qr-codes` | Generate inventory |
 | POST | `/admin/qr-codes/:id/assign` | Assign/reassign |
 | CRUD | `/admin/batches` | Pools, weights, caps |
 | CRUD | `/admin/campaigns` | |
 | GET | `/admin/claims` `/admin/customers` `/admin/videos` | Ops views |
+| POST/GET | `/admin/box-codes/generate` `/batches?productId&status&from&to` `/batches/:id` | Generate (with setSize), list with filters, batch + its sets |
+| GET | `/admin/box-codes/batches/:id/codes?set=` `/batches/:id/export?set=` | Codes / CSV of a whole batch or one set |
+| PATCH | `/admin/box-codes/batches/:id/sets/:setNo` | Mark a set printed / sent to packing (or undo) |
+| GET/PATCH | `/admin/box-codes?productId&batchId&setNo&status&q` `/admin/box-codes/:id` | Find a code; void/restore |
+| GET | `/admin/box-codes/sales?groupBy=product\|retailer\|city` | Boxes sold |
 
 ---
 
-## 5. Auth plan (UI gates)
+## 5. Auth (built for admin, 2026-12-14)
 
-1. Nest issues httpOnly session cookie or JWT (admin vs retailer audiences).
-2. Next middleware:
-   - `/scratch-admin/*` → require admin session (else login page)
-   - `/retailer/*` → require retailer session
-   - `/q/*` → public; claim still OTP-gated in Nest
-3. CORS: allow `www.funflaze.com` only (or same-origin via rewrite).
+1. **Admin:** a global guard protects every `/v1/admin/*` route. A JWT (`sub`, `ver`, audience `ff-admin`, `ADMIN_SESSION_HOURS`) is read from the `ff_admin` httpOnly cookie or `Authorization: Bearer`. The user is re-loaded on every request, so turning a user off, changing a role, resetting or changing a password (bumps `token_version`) applies at once.
+2. **Permissions:** each admin controller declares its area with `@Perm('boxcodes')`: GET needs `area.view`, other methods `area.manage` (manage includes view). A route with no `@Perm` is Super Admin only, so new routes are locked by default. Item, prize and campaign lists are open to any signed-in admin (dropdown data). The permission list lives in `modules/admin-auth/permissions.ts`.
+3. **Passwords:** scrypt; temporary passwords must be changed at first login (all other admin routes answer 403 until then). Min 10 chars with letters and digits. 5 wrong passwords lock the account for 15 min; login is also rate-limited (10/min per IP).
+4. **Guard rails:** you can't turn off yourself or change your own role; at least one active Super Admin always remains.
+5. **Webapp:** `/scratch-admin/*` checks `/admin/auth/me` (client side), sends logged-out users to `/scratch-admin/login`, shows only the menu items the role allows. Users & roles: `/scratch-admin/users`. Own password: `/scratch-admin/account`.
+6. Retailer: separate phone + OTP session (`/v1/retailer`). `/q/*` stays public; claims are OTP-gated in Nest.
+7. CORS: the webapp calls the API through its own `/api/scratch` rewrite (same origin), so cookies stay first-party.
 
 ---
 
@@ -240,7 +260,10 @@ input; zod validates env at boot.
 
 ```text
 DATABASE_URL=
-JWT_SECRET= or SESSION_SECRET=
+JWT_SECRET=            # admin JWT signing key, 32+ chars
+ADMIN_SESSION_HOURS=12
+ADMIN_SETUP_KEY=       # only to create the first Super Admin; remove after
+SWAGGER=false          # true = keep /docs on in production
 OTP_PROVIDER_*=
 CORS_ORIGIN=https://www.funflaze.com
 PUBLIC_QR_BASE_URL=https://go.funflaze.com/q

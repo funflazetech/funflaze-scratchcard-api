@@ -8,6 +8,9 @@ const MESSAGES: Record<string, string> = {
   qr_assignments_active_retailer: 'This retailer already has a QR. Unassign it first.',
   retailers_phone_key: 'A retailer with this phone number already exists.',
   products_item_code_key: 'An item with this code already exists.',
+  prizes_name_key: 'A prize with this name already exists.',
+  card_batches_value_check: 'Enter a valid discount: 1–100% or a ₹ amount above 0.',
+  card_batches_prize_check: 'Choose the prize for this card.',
   claims_one_per_day: 'This number has already been rewarded at this shop today.',
 };
 

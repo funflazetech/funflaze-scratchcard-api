@@ -1,6 +1,13 @@
 import { Transform } from 'class-transformer';
 import { IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length } from 'class-validator';
-import { CLAIM_STATUSES, type ClaimStatus } from '../../common/enums';
+import {
+  CARD_KINDS,
+  CLAIM_STATUSES,
+  FULFILMENT_STATUSES,
+  type CardKind,
+  type ClaimStatus,
+  type FulfilmentStatus,
+} from '../../common/enums';
 import { PageQuery, blankToNull } from '../../common/http';
 
 export class ClaimQuery extends PageQuery {
@@ -11,6 +18,14 @@ export class ClaimQuery extends PageQuery {
   @IsOptional()
   @IsUUID()
   retailerId?: string;
+
+  @IsOptional()
+  @IsIn(CARD_KINDS)
+  kind?: CardKind;
+
+  @IsOptional()
+  @IsIn(FULFILMENT_STATUSES)
+  fulfilment?: FulfilmentStatus;
 
   @IsOptional()
   @IsString()

@@ -31,3 +31,20 @@ Do not use TypeORM's `migration:generate`; it would rename every constraint. `sy
 - `pnpm migration:show` – pending or up to date
 
 Production (Neon): same commands with `DB_SSL=true`; run migrations with the **direct (unpooled)** URL.
+
+## Deploy (Railway)
+
+1. New project → Deploy from GitHub repo `funflazetech/funflaze-scratchcard-api`.
+2. Service **Settings → Root Directory**: `api`. Railway builds with `pnpm build` and runs `pnpm start`,
+   which applies pending migrations and then starts the API. Keep **1 replica** (migrations run on start).
+3. **Settings → Networking → Generate Domain**. Health check path: `/v1/health/ready`.
+4. **Variables** (never commit these):
+   - `NODE_ENV=production`
+   - `DATABASE_URL` = Neon connection string (direct/unpooled), `DB_SSL=true`, `DB_SCHEMA=funflaze_scratch`
+   - `APP_URL=https://www.funflaze.com`, `CORS_ORIGIN=https://www.funflaze.com`,
+     `PUBLIC_QR_BASE_URL=https://www.funflaze.com/q`
+   - `HASH_SECRET`, `JWT_SECRET`: two different random strings, 32+ chars
+   - `OTP_MODE=dev`, `DEV_OTP` (until a real SMS provider is added), `ADMIN_SESSION_HOURS=12`
+   - Optional: `SWAGGER=true` to keep `/docs` on; `ADMIN_SETUP_KEY` only until the first Super Admin exists.
+   - Railway sets `PORT` itself.
+5. In the webapp's Vercel project set `SCRATCH_API_URL` to the Railway URL (no `/v1`).

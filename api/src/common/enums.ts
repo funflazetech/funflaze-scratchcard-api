@@ -10,7 +10,7 @@ export type RetailerStatus = (typeof RETAILER_STATUSES)[number];
 export const RETAILER_DOCUMENT_KINDS = ['GST_CERT', 'SHOP_PHOTO', 'OWNER_ID'] as const;
 export type RetailerDocumentKind = (typeof RETAILER_DOCUMENT_KINDS)[number];
 
-export const CAMPAIGN_STATUSES = ['DRAFT', 'ACTIVE', 'ENDED'] as const;
+export const CAMPAIGN_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED', 'ENDED'] as const;
 export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number];
 
 export const CLAIM_RULES = ['PER_DAY', 'PER_WEEK', 'PER_CAMPAIGN'] as const;
@@ -22,8 +22,17 @@ export type QrStatus = (typeof QR_STATUSES)[number];
 export const CARD_POOLS = ['DEDICATED', 'GENERAL'] as const;
 export type CardPool = (typeof CARD_POOLS)[number];
 
-export const CARD_KINDS = ['COUPON', 'FREE_PRODUCT', 'GIFT_VOUCHER', 'BETTER_LUCK'] as const;
+export const CARD_KINDS = ['PERCENT_OFF', 'AMOUNT_OFF', 'FREE_GAME', 'PRIZE', 'E_VOUCHER', 'BETTER_LUCK'] as const;
 export type CardKind = (typeof CARD_KINDS)[number];
+
+export const PRIZE_TYPES = ['PHYSICAL', 'E_VOUCHER'] as const;
+export type PrizeType = (typeof PRIZE_TYPES)[number];
+
+export const E_VOUCHER_CODE_STATUSES = ['AVAILABLE', 'ASSIGNED', 'VOID'] as const;
+export type EVoucherCodeStatus = (typeof E_VOUCHER_CODE_STATUSES)[number];
+
+export const FULFILMENT_STATUSES = ['NONE', 'REQUESTED', 'ARRANGED', 'HANDED_OVER'] as const;
+export type FulfilmentStatus = (typeof FULFILMENT_STATUSES)[number];
 
 export const BATCH_STATUSES = ['ACTIVE', 'PAUSED', 'SCHEDULED', 'EXHAUSTED'] as const;
 export type BatchStatus = (typeof BATCH_STATUSES)[number];

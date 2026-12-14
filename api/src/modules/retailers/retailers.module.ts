@@ -1,3 +1,4 @@
+import { Perm } from '../admin-auth/admin-auth.guard';
 import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { BatchesModule } from '../batches/batches.module';
@@ -5,6 +6,7 @@ import { CreateRetailerDto, RejectRetailerDto, RetailerQuery, UpdateRetailerDto 
 import { RetailersService } from './retailers.service';
 
 @ApiTags('admin · retailers')
+@Perm('retailers')
 @Controller('admin/retailers')
 export class RetailersController {
   constructor(private readonly service: RetailersService) {}

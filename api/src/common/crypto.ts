@@ -1,8 +1,25 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { env } from '../config/env';
 
 export const hmac = (purpose: string, value: string) =>
   createHmac('sha256', env.HASH_SECRET).update(`${purpose}:${value}`).digest('hex');
+
+const secretKey = (purpose: string) => createHash('sha256').update(`${purpose}:${env.HASH_SECRET}`).digest();
+
+/** AES-256-GCM; output is iv.tag.ciphertext in base64url. */
+export function encryptSecret(plain: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', secretKey('e-voucher'), iv);
+  const data = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  return [iv, cipher.getAuthTag(), data].map((b) => b.toString('base64url')).join('.');
+}
+
+export function decryptSecret(sealed: string) {
+  const [iv, tag, data] = sealed.split('.').map((p) => Buffer.from(p, 'base64url'));
+  const decipher = createDecipheriv('aes-256-gcm', secretKey('e-voucher'), iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+}
 
 export function safeEqual(a: string, b: string) {
   const left = Buffer.from(a);

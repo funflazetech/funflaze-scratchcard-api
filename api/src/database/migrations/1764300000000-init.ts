@@ -2,8 +2,6 @@ import type { MigrationInterface, QueryRunner } from 'typeorm';
 import {
   BATCH_ALLOCATIONS,
   BATCH_STATUSES,
-  CAMPAIGN_STATUSES,
-  CARD_KINDS,
   CARD_POOLS,
   CITIES,
   CLAIM_RULES,
@@ -31,7 +29,7 @@ export class Init1764300000000 implements MigrationInterface {
       CREATE TABLE ${s}.campaigns (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
         name varchar(120) NOT NULL,
-        status varchar(16) NOT NULL DEFAULT 'DRAFT' CHECK (status IN (${list(CAMPAIGN_STATUSES)})),
+        status varchar(16) NOT NULL DEFAULT 'DRAFT' CHECK (status IN (${list(["DRAFT", "ACTIVE", "ENDED"])})),
         starts_at timestamptz NOT NULL,
         ends_at timestamptz NOT NULL,
         claim_rule varchar(16) NOT NULL DEFAULT 'PER_DAY' CHECK (claim_rule IN (${list(CLAIM_RULES)})),
@@ -122,7 +120,7 @@ export class Init1764300000000 implements MigrationInterface {
         campaign_id uuid NOT NULL REFERENCES ${s}.campaigns (id) ON DELETE RESTRICT,
         name varchar(120) NOT NULL,
         pool varchar(16) NOT NULL CHECK (pool IN (${list(CARD_POOLS)})),
-        kind varchar(16) NOT NULL CHECK (kind IN (${list(CARD_KINDS)})),
+        kind varchar(16) NOT NULL CHECK (kind IN (${list(["COUPON", "FREE_PRODUCT", "GIFT_VOUCHER", "BETTER_LUCK"])})),
         reward_text varchar(120) NOT NULL,
         terms text NOT NULL DEFAULT '',
         cost_per_card integer NOT NULL DEFAULT 0 CHECK (cost_per_card >= 0),

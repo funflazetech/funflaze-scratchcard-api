@@ -25,6 +25,12 @@ const schema = z
     OTP_MODE: z.enum(['dev']).default('dev'),
     DEV_OTP: z.string().regex(/^\d{6}$/).default('123456'),
     HASH_SECRET: z.string().min(32),
+    JWT_SECRET: z.string().min(32),
+    ADMIN_SESSION_HOURS: z.coerce.number().int().min(1).max(72).default(12),
+    /** Needed only to create the first Super Admin (POST /v1/admin/auth/bootstrap). Remove it afterwards. */
+    ADMIN_SETUP_KEY: z.preprocess(blankToUndefined, z.string().min(16).optional()),
+    /** Serve Swagger at /docs. Always on outside production. */
+    SWAGGER: bool.default('false'),
     DRAW_HOLD_MINUTES: z.coerce.number().int().min(1).max(60).default(10),
   })
   .refine((e) => e.DATABASE_URL || (e.DB_HOST && e.DB_NAME && e.DB_USERNAME), {

@@ -1,9 +1,11 @@
+import { Perm } from '../admin-auth/admin-auth.guard';
 import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { AssignQrDto, GenerateQrDto, QrQuery } from './qr.dto';
 import { QrService } from './qr.service';
 
 @ApiTags('admin · qr codes')
+@Perm('qr')
 @Controller('admin/qr-codes')
 export class QrController {
   constructor(private readonly service: QrService) {}

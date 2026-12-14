@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsString, IsUUID, Length, Matches } from 'class-validator';
+import { Matches } from 'class-validator';
 import { normalizeIndianPhone } from '../../common/phone';
 
 const phone = () => Transform(({ value }) => normalizeIndianPhone(value) ?? value);
@@ -12,22 +12,7 @@ export class SendLoginOtpDto {
   phone: string;
 }
 
-export class VerifyLoginOtpDto {
-  @phone()
-  @Matches(PHONE, { message: PHONE_MESSAGE })
-  phone: string;
-
+export class VerifyLoginOtpDto extends SendLoginOtpDto {
   @Matches(/^\d{6}$/, { message: 'OTP must be 6 digits' })
   code: string;
-}
-
-export class LookupClaimDto {
-  @IsString()
-  @Length(4, 300)
-  code: string;
-}
-
-export class RedeemClaimDto extends LookupClaimDto {
-  @IsUUID()
-  productId: string;
 }

@@ -29,13 +29,22 @@ async function bootstrap() {
   );
   app.enableShutdownHooks();
 
-  if (!isProd) {
-    const config = new DocumentBuilder().setTitle('FunFlaze Scratch API').setVersion('0.1').build();
-    SwaggerModule.setup('docs', app, () => SwaggerModule.createDocument(app, config));
+  const docs = !isProd || env.SWAGGER;
+  if (docs) {
+    const config = new DocumentBuilder()
+      .setTitle('FunFlaze Scratch API')
+      .setVersion('0.1')
+      .setDescription('Admin routes need a login: POST /v1/admin/auth/login, then Authorize with the accessToken.')
+      .addBearerAuth()
+      .addSecurityRequirements('bearer')
+      .build();
+    SwaggerModule.setup('docs', app, () => SwaggerModule.createDocument(app, config), {
+      swaggerOptions: { persistAuthorization: true },
+    });
   }
 
   await app.listen(env.PORT);
-  Logger.log(`Scratch API on http://localhost:${env.PORT}/v1 ${isProd ? '' : `(docs: /docs)`}`, 'Bootstrap');
+  Logger.log(`Scratch API on http://localhost:${env.PORT}/v1 ${docs ? '(docs: /docs)' : ''}`, 'Bootstrap');
 
   const [db] = await app
     .get(DataSource)

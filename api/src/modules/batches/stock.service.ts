@@ -45,7 +45,8 @@ export class StockService {
              UNION ALL
              SELECT batch_id, stock_retailer_id, CASE WHEN status = 'REDEEMED' THEN 'redeemed' ELSE 'claimed' END
                FROM ${tbl('claims')}
-              WHERE batch_id = ANY($1) AND (status = 'REDEEMED' OR (status = 'CLAIMED' AND expires_at > now()))
+              WHERE batch_id = ANY($1)
+                AND (status = 'REDEEMED' OR (status = 'CLAIMED' AND (expires_at > now() OR fulfilment_status <> 'NONE')))
            ) u
           GROUP BY batch_id, stock_retailer_id`,
         [batchIds],
@@ -58,7 +59,6 @@ export class StockService {
         [batchIds],
       ),
     ]);
-
     const issuedBy = new Map<string, { issued: number; claims_total: number }>(
       issued.map((r: { batch_id: string; issued: number; claims_total: number }) => [r.batch_id, r]),
     );
@@ -77,6 +77,8 @@ export class StockService {
         total = own.some((a) => a.quantity === null) ? null : own.reduce((s, a) => s + (a.quantity ?? 0), 0);
       }
 
+      const remaining = total === null ? null : Math.max(0, total - held - claimed - redeemed);
+
       result.set(b.id, {
         total,
         held,
@@ -84,7 +86,7 @@ export class StockService {
         redeemed,
         issued: issuedBy.get(b.id)?.issued ?? 0,
         claimsTotal: issuedBy.get(b.id)?.claims_total ?? 0,
-        remaining: total === null ? null : Math.max(0, total - held - claimed - redeemed),
+        remaining,
       });
     }
     return result;

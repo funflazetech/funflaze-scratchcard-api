@@ -1,10 +1,13 @@
+import { Perm } from '../admin-auth/admin-auth.guard';
 import { Body, Controller, Get, Module, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { BatchQuery, CreateBatchDto, UpdateBatchDto } from './batches.dto';
 import { BatchesService } from './batches.service';
+import { CardSetsController, CardSetsService } from './card-sets';
 import { StockService } from './stock.service';
 
 @ApiTags('admin · card batches')
+@Perm('cards')
 @Controller('admin/batches')
 export class BatchesController {
   constructor(private readonly service: BatchesService) {}
@@ -31,8 +34,8 @@ export class BatchesController {
 }
 
 @Module({
-  controllers: [BatchesController],
-  providers: [BatchesService, StockService],
+  controllers: [BatchesController, CardSetsController],
+  providers: [BatchesService, CardSetsService, StockService],
   exports: [StockService],
 })
 export class BatchesModule {}

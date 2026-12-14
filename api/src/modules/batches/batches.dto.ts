@@ -44,18 +44,46 @@ export class CreateBatchDto {
   @IsIn(CARD_KINDS)
   kind: CardKind;
 
+  @IsOptional()
+  @Transform(blankToNull)
   @IsString()
   @Length(1, 120)
-  rewardText: string;
+  rewardText?: string | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  discountValue?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(10_000_000)
+  minOrderAmount?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10_000_000)
+  maxDiscountAmount?: number | null;
+
+  @IsOptional()
+  @Transform(blankToNull)
+  @IsUUID()
+  prizeId?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayUnique()
+  @ArrayMaxSize(50)
+  @IsUUID('all', { each: true })
+  gameProductIds?: string[];
 
   @IsOptional()
   @IsString()
   @Length(0, 2000)
   terms?: string;
-
-  @IsInt()
-  @Min(0)
-  costPerCard: number;
 
   @ValidateIf((_, v) => v !== null)
   @IsInt()
@@ -99,11 +127,6 @@ export class CreateBatchDto {
   @ArrayMaxSize(500)
   @IsUUID('all', { each: true })
   retailerIds: string[];
-
-  @IsOptional()
-  @Transform(blankToNull)
-  @IsUUID()
-  productId?: string | null;
 }
 
 export class UpdateBatchDto {

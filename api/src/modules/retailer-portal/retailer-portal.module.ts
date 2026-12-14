@@ -7,7 +7,7 @@ import { isProd } from '../../config/env';
 import type { Retailer } from '../../database/entities';
 import { OtpModule } from '../otp/otp.module';
 import { CurrentRetailer, RETAILER_AUDIENCE, RETAILER_COOKIE, RetailerAuthGuard } from './retailer-auth.guard';
-import { LookupClaimDto, RedeemClaimDto, SendLoginOtpDto, VerifyLoginOtpDto } from './retailer-portal.dto';
+import { SendLoginOtpDto, VerifyLoginOtpDto } from './retailer-portal.dto';
 import { RetailerPortalService } from './retailer-portal.service';
 
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
@@ -51,24 +51,10 @@ export class RetailerPortalController {
     return this.service.me(retailer);
   }
 
-  @Get('products')
+  @Get('summary')
   @UseGuards(RetailerAuthGuard)
-  products() {
-    return this.service.products();
-  }
-
-  @Post('claims/lookup')
-  @HttpCode(200)
-  @UseGuards(RetailerAuthGuard)
-  lookup(@CurrentRetailer() retailer: Retailer, @Body() dto: LookupClaimDto) {
-    return this.service.lookup(retailer, dto.code);
-  }
-
-  @Post('claims/redeem')
-  @HttpCode(200)
-  @UseGuards(RetailerAuthGuard)
-  redeem(@CurrentRetailer() retailer: Retailer, @Body() dto: RedeemClaimDto) {
-    return this.service.redeem(retailer, dto.code, dto.productId);
+  summary(@CurrentRetailer() retailer: Retailer) {
+    return this.service.summary(retailer);
   }
 }
 
