@@ -48,6 +48,7 @@ const MAX_BOX_CODE_ATTEMPTS = 10;
 const BLOCKED = 'This number cannot get rewards. Please contact FunFlaze support.';
 const ALREADY_REWARDED = 'You already got a reward at this shop. Please come back later.';
 const MAX_REWARDS_LISTED = 50;
+const dailyLimitText = (n: number) => `You've used today's ${n} scratch ${n === 1 ? 'card' : 'cards'}. Come back tomorrow for more!`;
 /** Wins claimed online with the box code + delivery form (nothing is redeemed at the shop). */
 const CLAIM_FORM_KINDS: CardKind[] = ['FREE_GAME', 'PRIZE', 'E_VOUCHER'];
 
@@ -134,27 +135,37 @@ export class CustomerService {
     return this.ds.transaction(async (m) => {
       const session = await this.session(m, sessionId, true);
       if (!session.customerId) throw new ConflictException('Verify your mobile number first');
-      const existing = await m.findOne(CardDraw, { where: { sessionId }, relations: { batch: { prize: true } } });
+      const existing = await this.drawOf(m, { sessionId });
       if (existing) return this.presentDraw(m, existing);
 
-      const customer = await m.findOneByOrFail(Customer, { id: session.customerId });
+      // Row lock: two cards drawn at once by one number can't both slip under the daily limit.
+      const customer = await m.findOneOrFail(Customer, { where: { id: session.customerId }, lock: { mode: 'pessimistic_write' } });
       if (customer.blocked) throw new ForbiddenException(BLOCKED);
       const gate = await this.gate(m, customer, session);
       if (gate.status === 'PENDING_CLAIM') {
         throw new ConflictException(`Claim your ${gate.voucher.rewardText} first: enter the code from your FunFlaze box.`);
       }
+      if (gate.status === 'DAILY_LIMIT') throw new ConflictException(dailyLimitText(gate.cardsPerDay));
       if (gate.status === 'ALREADY_CLAIMED') throw new ConflictException(ALREADY_REWARDED);
-      const campaign = session.campaignId ? await this.liveCampaign(m, session.campaignId) : null;
-
-      await this.event(m, session, 'GET_REWARD');
-      const created = await this.draws.draw(m, session.id, session.retailer, campaign?.id ?? null);
-      let draw = await m.findOneOrFail(CardDraw, { where: { id: created.id }, relations: { batch: { prize: true } } });
-      if (isWin(draw)) {
-        await this.claim(m, session, customer);
-        draw = await m.findOneOrFail(CardDraw, { where: { id: created.id }, relations: { batch: { prize: true } } });
-      }
-      return this.presentDraw(m, draw);
+      return this.drawFor(m, session, customer.id);
     });
+  }
+
+  /** Draw the card and, on a win, allot it to the customer. Caller has locked the session and run the gate. */
+  private async drawFor(m: EntityManager, session: ScanSession, customerId: string) {
+    const campaign = session.campaignId ? await this.liveCampaign(m, session.campaignId) : null;
+    await this.event(m, session, 'GET_REWARD');
+    const created = await this.draws.draw(m, session.id, session.retailer, campaign?.id ?? null);
+    const draw = await this.drawOf(m, { id: created.id });
+    if (!draw) throw new ConflictException('Please try again');
+    if (isWin(draw)) await this.claim(m, session, customerId, draw, campaign);
+    return this.presentDraw(m, draw);
+  }
+
+  /** One query (findOne with relations would run two). */
+  private async drawOf(m: EntityManager, where: { id: string } | { sessionId: string }) {
+    const [draw] = await m.find(CardDraw, { where, relations: { batch: { prize: true } } });
+    return draw ?? null;
   }
 
   async sendOtp(sessionId: string, phone: string) {
@@ -168,14 +179,17 @@ export class CustomerService {
     }
 
     const code = env.OTP_MODE === 'dev' ? env.DEV_OTP : String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await repo.save(repo.create({ sessionId, phone, codeHash: otpHash(sessionId, phone, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) }));
+    await repo.insert({ sessionId, phone, codeHash: otpHash(sessionId, phone, code), expiresAt: new Date(Date.now() + OTP_TTL_MS) });
     await this.event(this.ds.manager, session, 'OTP_SENT');
     if (env.OTP_MODE === 'dev') this.logger.log(`[dev] Customer OTP for ${phone}: ${code}`);
     return { sent: true };
   }
 
+  /**
+   * Check the OTP, sign the customer in and, when the gate allows it, draw the card in the same request
+   * (one round trip for the customer instead of verify + draw).
+   */
   async verifyOtp(sessionId: string, phone: string, code: string) {
-    const session = await this.session(this.ds.manager, sessionId);
     const repo = this.ds.getRepository(OtpRequest);
     const otp = await repo.findOne({
       where: { sessionId, phone, consumedAt: IsNull(), expiresAt: MoreThan(new Date()) },
@@ -189,20 +203,36 @@ export class CustomerService {
     await repo.update({ id: otp.id }, { consumedAt: new Date() });
 
     return this.ds.transaction(async (m) => {
-      await m.createQueryBuilder().insert().into(Customer).values({ phone, city: session.retailer.city }).orIgnore().execute();
-      const customer = await m.findOneByOrFail(Customer, { phone });
+      const session = await this.session(m, sessionId, true);
+      // Insert-or-get in one statement; the no-op update makes RETURNING work for an existing number.
+      const [customer] = (
+        await m
+          .createQueryBuilder()
+          .insert()
+          .into(Customer)
+          .values({ phone, city: session.retailer.city })
+          .orUpdate(['phone'], ['phone'])
+          .returning(['id', 'blocked'])
+          .execute()
+      ).raw as { id: string; blocked: boolean }[];
       if (customer.blocked) throw new ForbiddenException(BLOCKED);
       await m.update(ScanSession, { id: session.id }, { customerId: customer.id, verifiedAt: new Date() });
+      session.customerId = customer.id;
       await this.event(m, session, 'OTP_VERIFIED');
-      return { customerId: customer.id, result: { ...(await this.gate(m, customer, session)), customer: { phone } } };
+      const gate = await this.gate(m, customer, session);
+      const draw = gate.status === 'VERIFIED' ? await this.drawFor(m, session, customer.id) : undefined;
+      return { customerId: customer.id, result: { ...gate, customer: { phone }, ...(draw ? { draw } : {}) } };
     });
   }
 
   /**
-   * May this verified customer scratch now? Not while a won prize / voucher / free game is still waiting
-   * for its box code (any shop), and not past the campaign's claim rule at this shop.
+   * May this verified customer get a card now?
+   * 1. Not while a won prize / voucher / free game still waits for its box code (any shop).
+   * 2. Not past the campaign's cards per day for this number (all shops, wins and Better luck).
+   * 3. Not past the claim rule at this shop; a win already claimed with a box code doesn't count,
+   *    so a customer who bought another box can play again.
    */
-  private async gate(m: EntityManager, customer: Customer, session: ScanSession) {
+  private async gate(m: EntityManager, customer: { id: string }, session: ScanSession) {
     const [pending] = await m.query(
       `SELECT c.id FROM ${tbl('claims')} c
          JOIN ${tbl('card_batches')} b ON b.id = c.batch_id
@@ -213,6 +243,9 @@ export class CustomerService {
     );
     if (pending) return { status: 'PENDING_CLAIM' as const, voucher: await this.loadVoucher(m, pending.id) };
     const campaign = session.campaignId ? await m.findOneBy(Campaign, { id: session.campaignId }) : null;
+    if (campaign && (await this.cardsToday(m, customer.id)) >= campaign.cardsPerDay) {
+      return { status: 'DAILY_LIMIT' as const, cardsPerDay: campaign.cardsPerDay };
+    }
     if (campaign && (await this.reachedLimit(m, customer.id, session, campaign))) {
       await this.event(m, session, 'ALREADY_CLAIMED');
       return { status: 'ALREADY_CLAIMED' as const };
@@ -320,13 +353,11 @@ export class CustomerService {
   }
 
   /** Allot a winning draw to the verified customer (same transaction as the draw). */
-  private async claim(m: EntityManager, session: ScanSession, customer: Customer) {
-    const draw = await m.findOne(CardDraw, { where: { sessionId: session.id }, lock: { mode: 'pessimistic_write' } });
-    if (!draw?.batchId) throw new ConflictException('Scratch your card first');
-    const reward = await m.findOneByOrFail(CardBatch, { id: draw.batchId });
-    if (reward.kind === 'BETTER_LUCK' || draw.status === 'CLAIMED') return;
+  private async claim(m: EntityManager, session: ScanSession, customerId: string, draw: CardDraw, live: Campaign | null) {
+    const reward = draw.batch;
+    if (!reward || reward.kind === 'BETTER_LUCK' || draw.status === 'CLAIMED') return;
 
-    const campaign = session.campaignId ? await m.findOneBy(Campaign, { id: session.campaignId }) : null;
+    const campaign = live ?? (session.campaignId ? await m.findOneBy(Campaign, { id: session.campaignId }) : null);
     if (!campaign) throw new ConflictException('This offer has ended');
 
     const holdValid = draw.status === 'HELD' && draw.heldUntil > new Date();
@@ -340,7 +371,7 @@ export class CustomerService {
       m.create(Claim, {
         drawId: draw.id,
         sessionId: session.id,
-        customerId: customer.id,
+        customerId,
         retailerId: session.retailerId,
         campaignId: campaign.id,
         batchId: reward.id,
@@ -354,7 +385,20 @@ export class CustomerService {
       }),
     );
     await m.update(CardDraw, { id: draw.id }, { status: 'CLAIMED' });
+    draw.status = 'CLAIMED';
     await this.event(m, session, 'REWARD_ALLOTTED', { claimId: claim.id });
+  }
+
+  /** Cards this number got today (IST), at every shop. */
+  private async cardsToday(m: EntityManager, customerId: string) {
+    const [row] = await m.query(
+      `SELECT count(*)::int AS n FROM ${tbl('card_draws')} d
+         JOIN ${tbl('scan_sessions')} s ON s.id = d.session_id
+        WHERE s.customer_id = $1
+          AND d.created_at >= (date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`,
+      [customerId],
+    );
+    return row.n as number;
   }
 
   private async reachedLimit(m: EntityManager, customerId: string, session: ScanSession, campaign: Campaign) {
@@ -366,6 +410,8 @@ export class CustomerService {
         retailerId: session.retailerId,
         campaignId: campaign.id,
       });
+    // A win claimed with a box code is done: buying another box lets the customer play again.
+    base.andWhere(`NOT EXISTS (SELECT 1 FROM ${tbl('box_codes')} bx WHERE bx.claim_id = c.id)`);
     if (campaign.claimRule === 'PER_DAY') base.andWhere('c.claim_day = :day', { day: istDate() });
     if (campaign.claimRule === 'PER_WEEK') base.andWhere(`c.claimed_at > now() - interval '7 days'`);
     return (await base.getCount()) > 0;
@@ -402,15 +448,18 @@ export class CustomerService {
   }
 
   private async session(m: EntityManager, id: string, lock = false) {
-    const session = await m.findOne(ScanSession, { where: { id }, ...(lock ? { lock: { mode: 'pessimistic_write' as const } } : {}) });
+    const session = lock
+      ? await m.findOne(ScanSession, { where: { id }, lock: { mode: 'pessimistic_write' } })
+      : ((await m.find(ScanSession, { where: { id }, relations: { retailer: true } }))[0] ?? null);
     if (!session) throw new NotFoundException('Session not found. Please scan the QR again.');
-    session.retailer = await m.findOneByOrFail(Retailer, { id: session.retailerId });
+    if (lock) session.retailer = await m.findOneByOrFail(Retailer, { id: session.retailerId });
     if (session.retailer.status !== 'APPROVED') throw new ConflictException('This shop is not active right now');
     return session;
   }
 
   private event(m: EntityManager, session: ScanSession, type: ScanEventType, payload: Record<string, unknown> | null = null) {
-    return m.save(m.create(ScanEvent, { sessionId: session.id, retailerId: session.retailerId, type, payload }));
+    // jsonb payload: TypeORM's insert typing rejects Record<string, unknown>.
+    return m.insert(ScanEvent, { sessionId: session.id, retailerId: session.retailerId, type, payload: payload as never });
   }
 
   private async presentDraw(m: EntityManager, draw: CardDraw) {
@@ -422,12 +471,13 @@ export class CustomerService {
         claimed,
       };
     }
-    const claim = claimed ? await m.findOneBy(Claim, { drawId: draw.id }) : null;
+    const claim = claimed ? await m.findOne(Claim, { where: { drawId: draw.id }, select: { id: true } }) : null;
+    const games = await this.gamesFor(m, draw.batch!.id);
     return {
       outcome: 'WIN' as const,
-      reward: rewardDetails(draw.batch!, await this.gamesFor(m, draw.batch!.id)),
+      reward: rewardDetails(draw.batch!, games),
       claimed,
-      voucher: claim ? await this.loadVoucher(m, claim.id) : null,
+      voucher: claim ? await this.loadVoucher(m, claim.id, games) : null,
     };
   }
 
@@ -437,16 +487,17 @@ export class CustomerService {
   }
 
   /** Everything the customer needs to see or reopen their voucher. Never includes the phone number. */
-  private async loadVoucher(m: EntityManager, claimId: string) {
-    const claim = await m.findOneOrFail(Claim, { where: { id: claimId }, relations: { batch: { prize: true }, retailer: true } });
+  private async loadVoucher(m: EntityManager, claimId: string, knownGames?: Awaited<ReturnType<CustomerService['gamesFor']>>) {
+    const [claim] = await m.find(Claim, { where: { id: claimId }, relations: { batch: { prize: true }, retailer: true } });
+    if (!claim) throw new NotFoundException('Voucher not found');
     const details = await m.findOneBy(WinnerDetails, { claimId });
-    const box = await m.findOne(BoxCode, { where: { claimId }, relations: { product: true } });
+    const [box] = await m.find(BoxCode, { where: { claimId }, relations: { product: true } });
     const game = details?.gameProductId ? await m.findOneBy(Product, { id: details.gameProductId }) : null;
     const expired = claim.status === 'CLAIMED' && claim.expiresAt <= new Date() && claim.fulfilmentStatus === 'NONE';
     return {
       code: claim.code,
       status: expired ? ('EXPIRED' as const) : claim.status,
-      ...rewardDetails(claim.batch, await this.gamesFor(m, claim.batchId)),
+      ...rewardDetails(claim.batch, knownGames ?? (await this.gamesFor(m, claim.batchId))),
       claimedAt: claim.claimedAt,
       expiresAt: claim.expiresAt,
       redeemedAt: claim.redeemedAt,

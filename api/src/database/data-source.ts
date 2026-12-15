@@ -18,6 +18,8 @@ export const dataSourceOptions: DataSourceOptions = {
       }),
   schema: env.DB_SCHEMA,
   ssl: env.DB_SSL ? { rejectUnauthorized: true } : false,
+  poolSize: 20,
+  extra: { idleTimeoutMillis: 5 * 60_000, connectionTimeoutMillis: 10_000, keepAlive: true },
   entities,
   namingStrategy: new SnakeNamingStrategy(),
   migrations: [join(__dirname, 'migrations', '*.{ts,js}')],

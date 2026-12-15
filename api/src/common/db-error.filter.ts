@@ -11,7 +11,6 @@ const MESSAGES: Record<string, string> = {
   prizes_name_key: 'A prize with this name already exists.',
   card_batches_value_check: 'Enter a valid discount: 1–100% or a ₹ amount above 0.',
   card_batches_prize_check: 'Choose the prize for this card.',
-  claims_one_per_day: 'This number has already been rewarded at this shop today.',
 };
 
 type PgError = { code?: string; constraint?: string; detail?: string };

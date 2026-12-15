@@ -25,7 +25,7 @@ export class OtpService {
     }
 
     const code = env.OTP_MODE === 'dev' ? env.DEV_OTP : String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await repo.save(repo.create({ purpose, phone, codeHash: hmac(`otp:${purpose}:${phone}`, code), expiresAt: new Date(Date.now() + TTL_MS) }));
+    await repo.insert({ purpose, phone, codeHash: hmac(`otp:${purpose}:${phone}`, code), expiresAt: new Date(Date.now() + TTL_MS) });
 
     if (env.OTP_MODE === 'dev') this.logger.log(`[dev] ${purpose} OTP for ${phone}: ${code}`);
   }

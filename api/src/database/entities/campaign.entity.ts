@@ -21,4 +21,8 @@ export class Campaign extends BaseEntity {
 
   @Column({ type: 'integer', nullable: true })
   budget: number | null;
+
+  /** Scratch cards one mobile number may get per day (IST), all shops, wins and Better luck. */
+  @Column({ type: 'integer', default: 5 })
+  cardsPerDay: number;
 }

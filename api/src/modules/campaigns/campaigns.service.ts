@@ -48,7 +48,10 @@ export class CampaignsService {
 
   async update(id: string, dto: UpdateCampaignDto) {
     const campaign = await this.get(id);
-    if (campaign.status !== 'DRAFT') throw new ConflictException('Only a draft campaign can be edited');
+    const onlyLimit = Object.keys(dto).every((k) => k === 'cardsPerDay');
+    if (campaign.status !== 'DRAFT' && !(onlyLimit && campaign.status !== 'ENDED')) {
+      throw new ConflictException('Only a draft campaign can be edited (cards per day can change any time before it ends)');
+    }
     Object.assign(campaign, dto);
     assertRange(campaign.startsAt, campaign.endsAt);
     await this.campaigns.save(campaign);

@@ -1,6 +1,6 @@
 import { PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsDate, IsIn, IsInt, IsOptional, IsString, Length, Min } from 'class-validator';
+import { IsDate, IsIn, IsInt, IsOptional, IsString, Length, Max, Min } from 'class-validator';
 import { CLAIM_RULES, type ClaimRule } from '../../common/enums';
 
 export class CreateCampaignDto {
@@ -24,6 +24,12 @@ export class CreateCampaignDto {
   @IsInt()
   @Min(0)
   budget?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(50)
+  cardsPerDay?: number;
 }
 
 export class UpdateCampaignDto extends PartialType(CreateCampaignDto) {}
