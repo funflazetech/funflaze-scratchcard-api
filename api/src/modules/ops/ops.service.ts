@@ -14,8 +14,7 @@ const IST_TODAY = `(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME
 /** Customer journey in order: scan → OTP → scratch → win → claim with the box code. */
 const FUNNEL = [
   { type: 'QR_SCANNED', label: 'QR scans' },
-  { type: 'OTP_SENT', label: 'OTP requested' },
-  { type: 'OTP_VERIFIED', label: 'Mobile verified' },
+  { type: 'OTP_VERIFIED', label: 'Mobile verified (OTP or signed in)' },
   { type: 'GET_REWARD', label: 'Card given' },
   { type: 'REWARD_ALLOTTED', label: 'Won a reward' },
   { type: 'BOX_CODE', label: 'Claimed with box code' },

@@ -47,6 +47,7 @@ const BETTER_LUCK_TEXT = 'Better luck next time';
 const MAX_BOX_CODE_ATTEMPTS = 10;
 const BLOCKED = 'This number cannot get rewards. Please contact FunFlaze support.';
 const ALREADY_REWARDED = 'You already got a reward at this shop. Please come back later.';
+const MAX_REWARDS_LISTED = 50;
 /** Wins claimed online with the box code + delivery form (nothing is redeemed at the shop). */
 const CLAIM_FORM_KINDS: CardKind[] = ['FREE_GAME', 'PRIZE', 'E_VOUCHER'];
 
@@ -73,12 +74,16 @@ export class CustomerService {
     };
   }
 
-  async startSession(token: string, ip: string | undefined, userAgent: string | undefined) {
+  /** Starts a scan session. A signed-in customer (cookie from an earlier OTP) is verified straight away. */
+  async startSession(token: string, ip: string | undefined, userAgent: string | undefined, customerId: string | null = null) {
     const found = await this.findActiveQr(token);
     if (!found.active) throw new ConflictException('This QR code is not active');
     const campaign = await this.liveCampaign(this.ds.manager);
 
     return this.ds.transaction(async (m) => {
+      const customer = customerId ? await m.findOneBy(Customer, { id: customerId }) : null;
+      const remembered = customer && !customer.blocked ? customer : null;
+      const now = new Date();
       const session = await m.save(
         m.create(ScanSession, {
           qrCodeId: found.qr.id,
@@ -86,11 +91,36 @@ export class CustomerService {
           campaignId: campaign?.id ?? null,
           ipHash: ip ? hmac('ip', ip) : null,
           userAgent: userAgent?.slice(0, 400) ?? null,
+          customerId: remembered?.id ?? null,
+          verifiedAt: remembered ? now : null,
         }),
       );
+      session.retailer = found.retailer;
       await this.event(m, session, 'QR_SCANNED');
-      return { sessionId: session.id };
+      if (!remembered) return { sessionId: session.id, customer: null, gate: null };
+      await this.event(m, session, 'OTP_VERIFIED', { remembered: true });
+      return { sessionId: session.id, customer: { phone: remembered.phone }, gate: await this.gate(m, remembered, session) };
     });
+  }
+
+  /** The signed-in customer: who they are and every reward they have won, newest first. */
+  async me(customerId: string) {
+    const customer = await this.ds.getRepository(Customer).findOneBy({ id: customerId });
+    if (!customer || customer.blocked) throw new UnauthorizedException('Please verify your mobile number');
+    return { phone: customer.phone };
+  }
+
+  async rewards(customerId: string) {
+    const { phone } = await this.me(customerId);
+    const claims = await this.ds.getRepository(Claim).find({
+      where: { customerId },
+      order: { claimedAt: 'DESC' },
+      take: MAX_REWARDS_LISTED,
+      select: { id: true, status: true },
+    });
+    const items = [];
+    for (const c of claims) if (c.status !== 'VOID') items.push(await this.loadVoucher(this.ds.manager, c.id));
+    return { phone, items };
   }
 
   async recordEvent(sessionId: string, dto: SessionEventDto) {
@@ -109,8 +139,12 @@ export class CustomerService {
 
       const customer = await m.findOneByOrFail(Customer, { id: session.customerId });
       if (customer.blocked) throw new ForbiddenException(BLOCKED);
+      const gate = await this.gate(m, customer, session);
+      if (gate.status === 'PENDING_CLAIM') {
+        throw new ConflictException(`Claim your ${gate.voucher.rewardText} first: enter the code from your FunFlaze box.`);
+      }
+      if (gate.status === 'ALREADY_CLAIMED') throw new ConflictException(ALREADY_REWARDED);
       const campaign = session.campaignId ? await this.liveCampaign(m, session.campaignId) : null;
-      if (campaign && (await this.reachedLimit(m, customer.id, session, campaign))) throw new ConflictException(ALREADY_REWARDED);
 
       await this.event(m, session, 'GET_REWARD');
       const created = await this.draws.draw(m, session.id, session.retailer, campaign?.id ?? null);
@@ -160,13 +194,30 @@ export class CustomerService {
       if (customer.blocked) throw new ForbiddenException(BLOCKED);
       await m.update(ScanSession, { id: session.id }, { customerId: customer.id, verifiedAt: new Date() });
       await this.event(m, session, 'OTP_VERIFIED');
-      const campaign = session.campaignId ? await m.findOneBy(Campaign, { id: session.campaignId }) : null;
-      if (campaign && (await this.reachedLimit(m, customer.id, session, campaign))) {
-        await this.event(m, session, 'ALREADY_CLAIMED');
-        return { status: 'ALREADY_CLAIMED' as const };
-      }
-      return { status: 'VERIFIED' as const };
+      return { customerId: customer.id, result: { ...(await this.gate(m, customer, session)), customer: { phone } } };
     });
+  }
+
+  /**
+   * May this verified customer scratch now? Not while a won prize / voucher / free game is still waiting
+   * for its box code (any shop), and not past the campaign's claim rule at this shop.
+   */
+  private async gate(m: EntityManager, customer: Customer, session: ScanSession) {
+    const [pending] = await m.query(
+      `SELECT c.id FROM ${tbl('claims')} c
+         JOIN ${tbl('card_batches')} b ON b.id = c.batch_id
+        WHERE c.customer_id = $1 AND c.status = 'CLAIMED' AND c.expires_at > now()
+          AND b.kind = ANY($2) AND NOT EXISTS (SELECT 1 FROM ${tbl('box_codes')} bx WHERE bx.claim_id = c.id)
+        ORDER BY c.claimed_at DESC LIMIT 1`,
+      [customer.id, CLAIM_FORM_KINDS],
+    );
+    if (pending) return { status: 'PENDING_CLAIM' as const, voucher: await this.loadVoucher(m, pending.id) };
+    const campaign = session.campaignId ? await m.findOneBy(Campaign, { id: session.campaignId }) : null;
+    if (campaign && (await this.reachedLimit(m, customer.id, session, campaign))) {
+      await this.event(m, session, 'ALREADY_CLAIMED');
+      return { status: 'ALREADY_CLAIMED' as const };
+    }
+    return { status: 'VERIFIED' as const };
   }
 
   @Cron('*/5 * * * *')
@@ -418,6 +469,7 @@ export class CustomerService {
         : null,
       redeemUrl: `${env.APP_URL.replace(/\/$/, '')}/redeem/${claim.redeemToken}`,
       shopName: claim.retailer.shopName,
+      teamMessage: claim.customerMessage ? { text: claim.customerMessage, at: claim.customerMessageAt } : null,
     };
   }
 }

@@ -49,6 +49,13 @@ export class UpdateWinnerDto {
   @IsString()
   @Length(1, 2000)
   adminNote?: string | null;
+
+  /** Shown to the winner in "My rewards". */
+  @IsOptional()
+  @Transform(blankToNull)
+  @IsString()
+  @Length(1, 500)
+  customerMessage?: string | null;
 }
 
 /** Derived from claim + details: where is this winner in the hand-over process? */
@@ -100,7 +107,7 @@ export class WinnersService {
       this.ds.query(
         `SELECT c.id, c.code, b.kind, b.reward_text, pz.name AS prize_name, pz.brand, pz.face_value,
                 cu.phone, c.retailer_id, r.shop_name, r.city AS shop_city,
-                c.claimed_at, c.expires_at, c.fulfilment_status, c.remarks, c.admin_note, ${STATE_SQL} AS state,
+                c.claimed_at, c.expires_at, c.fulfilment_status, c.remarks, c.admin_note, c.customer_message, c.customer_message_at, ${STATE_SQL} AS state,
                 w.full_name, w.email, w.alt_phone, w.address_line, w.city, w.state AS address_state, w.pincode, w.submitted_at,
                 bx.code AS box_code, bp.name AS box_product, gp.name AS game_name
            ${from(where)}
@@ -130,6 +137,10 @@ export class WinnersService {
 
       const patch: Partial<Claim> = {};
       if (dto.adminNote !== undefined) patch.adminNote = dto.adminNote;
+      if (dto.customerMessage !== undefined) {
+        patch.customerMessage = dto.customerMessage;
+        patch.customerMessageAt = dto.customerMessage ? new Date() : null;
+      }
       if (dto.fulfilmentStatus) {
         if (claim.status === 'EXPIRED' || claim.status === 'VOID') throw new ConflictException('This prize claim has expired');
         if (claim.fulfilmentStatus === 'NONE') throw new ConflictException('The winner has not filled the claim form yet');

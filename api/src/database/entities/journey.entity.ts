@@ -225,6 +225,13 @@ export class Claim extends BaseEntity {
 
   @Column({ type: 'text', nullable: true })
   adminNote: string | null;
+
+  /** Shown to the winner in "My rewards". */
+  @Column({ type: 'text', nullable: true })
+  customerMessage: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  customerMessageAt: Date | null;
 }
 
 /** Contact + delivery details a prize / e-voucher winner fills in after claiming. */
