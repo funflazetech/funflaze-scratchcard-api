@@ -36,10 +36,16 @@ jobs:
     runs-on: ubuntu-latest
     container: ghcr.io/railwayapp/cli:latest
     env:
-      # Railway project token (Project → Settings → Tokens), scoped to the production environment.
+      # Railway PROJECT token (Project → Settings → Tokens, environment: production). Account tokens do not work here.
       RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+      RAILWAY_SERVICE: ${{ vars.RAILWAY_SERVICE || secrets.RAILWAY_SERVICE }}
     steps:
+      - name: Check settings
+        run: |
+          [ -n "$RAILWAY_TOKEN" ] || { echo "::error::Add the secret RAILWAY_TOKEN (a Railway project token)"; exit 1; }
+          [ -n "$RAILWAY_SERVICE" ] || { echo "::error::Add RAILWAY_SERVICE (variable or secret): the Railway service name"; exit 1; }
+          echo "Deploying to service: $RAILWAY_SERVICE"
       - uses: actions/checkout@v4
       # Uploads the repo; Railway builds it with the service's Root Directory (api) and runs `pnpm start`,
       # which applies migrations before starting the API.
-      - run: railway up --ci --service "${{ vars.RAILWAY_SERVICE }}"
+      - run: railway up --ci --service "$RAILWAY_SERVICE"
